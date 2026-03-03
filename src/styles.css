@@ -1,16 +1,201 @@
-:root{ --bg:#f5f7fb; --accent:#2b6cb0; --found:#9ae6b4 }
-body{ font-family: system-ui, -apple-system, Segoe UI, Roboto, "Helvetica Neue", Arial; background:var(--bg); margin:0; padding:24px }
-.app header{ text-align:center; margin-bottom:16px }
-.game .controls{ display:flex; gap:8px; align-items:center; margin-bottom:12px }
-.game .status{ margin-left:8px }
-.content{ display:flex; gap:16px }
-.grid{ display:grid; background:#fff; padding:8px; border-radius:6px; box-shadow:0 2px 6px rgba(0,0,0,0.08) }
-.cell{ width:32px; height:32px; display:flex; align-items:center; justify-content:center; border:1px solid #e6eef8; cursor:pointer; user-select:none }
-.cell.sel{ background:var(--accent); color:#fff }
-.cell.foundcell{ background:var(--found); color:#104014 }
-.cell:active{ transform:translateY(1px) }
-.cell[data-xy]{ touch-action:none }
-.panel{ min-width:180px }
-.panel ul{ list-style:none; padding:0 }
-.panel li{ padding:4px 0 }
-.panel li.found{ text-decoration:line-through; color:var(--found) }
+/* ── Tokens ──────────────────────────────────────────────────────────────── */
+:root {
+  --bg:        #f5f7fb;
+  --accent:    #2b6cb0;
+  --found-bg:  #9ae6b4;
+  --found-fg:  #104014;
+  --cell-size: 32px;
+  --cell-font: 0.85em;
+}
+
+@media (max-width: 600px) {
+  :root { --cell-size: 26px; --cell-font: 0.75em; }
+}
+@media (max-width: 420px) {
+  :root { --cell-size: 22px; --cell-font: 0.7em; }
+}
+
+/* ── Base ────────────────────────────────────────────────────────────────── */
+* { box-sizing: border-box; }
+
+body {
+  font-family: system-ui, -apple-system, Segoe UI, Roboto, "Helvetica Neue", Arial;
+  background: var(--bg);
+  margin: 0;
+  padding: 24px;
+}
+
+@media (max-width: 480px) {
+  body { padding: 12px; }
+}
+
+.app header { text-align: center; margin-bottom: 16px; }
+
+/* ── Controls ────────────────────────────────────────────────────────────── */
+.game .controls {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.puzzle-date {
+  font-size: 0.8em;
+  color: #666;
+  letter-spacing: 0.02em;
+}
+
+.btn-row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.btn-row button, .result-msg button {
+  padding: 6px 14px;
+  border: none;
+  border-radius: 4px;
+  background: var(--accent);
+  color: #fff;
+  cursor: pointer;
+  font-size: 0.9em;
+  font-weight: 600;
+}
+.btn-row button:hover { background: #2c5282; }
+.btn-row button:disabled { background: #a0aec0; cursor: default; }
+
+/* ── Status bar ──────────────────────────────────────────────────────────── */
+.status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.95em;
+  flex-wrap: wrap;
+}
+
+.sep { color: #aaa; }
+
+.countdown { font-weight: 700; font-size: 1.1em; color: var(--accent); }
+.countdown.urgent { color: #e53e3e; animation: pulse 1s infinite; }
+
+@keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
+
+/* ── Result banners ──────────────────────────────────────────────────────── */
+.result-msg {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-weight: 700;
+  padding: 8px 12px;
+  border-radius: 6px;
+}
+.result-msg.win     { background: var(--found-bg); color: var(--found-fg); }
+.result-msg.timeout { background: #fed7d7;         color: #742a2a; }
+
+.name-entry { display: flex; align-items: center; gap: 6px; }
+
+.name-entry input {
+  padding: 4px 8px;
+  border: 1px solid #b2c8e0;
+  border-radius: 4px;
+  font-size: 0.9em;
+  outline: none;
+}
+.name-entry input:focus { border-color: var(--accent); }
+
+.saved-label { font-size: 0.95em; color: #276749; }
+
+/* ── Content layout ──────────────────────────────────────────────────────── */
+.content {
+  display: flex;
+  gap: 16px;
+  align-items: flex-start;
+  flex-wrap: wrap;
+}
+
+/* ── Grid ────────────────────────────────────────────────────────────────── */
+.grid {
+  display: grid;
+  background: #fff;
+  padding: 8px;
+  border-radius: 6px;
+  box-shadow: 0 2px 8px rgba(0,0,0,0.08);
+  flex-shrink: 0;
+  /* prevent text selection while dragging */
+  user-select: none;
+}
+
+.cell {
+  width:  var(--cell-size);
+  height: var(--cell-size);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid #e6eef8;
+  cursor: pointer;
+  font-size: var(--cell-font);
+  font-weight: 500;
+  touch-action: none;
+  transition: background 0.06s;
+}
+.cell.sel       { background: var(--accent); color: #fff; }
+.cell.foundcell { background: var(--found-bg); color: var(--found-fg); }
+.cell:active    { transform: translateY(1px); }
+
+/* ── Word list panel ─────────────────────────────────────────────────────── */
+.panel { min-width: 160px; }
+.panel h3 { margin: 0 0 8px; }
+.panel ul { list-style: none; padding: 0; margin: 0; }
+.panel li { padding: 3px 0; font-size: 0.95em; transition: color 0.2s; }
+.panel li.found { text-decoration: line-through; color: #48bb78; }
+
+/* ── Leaderboard panel ───────────────────────────────────────────────────── */
+.leaderboard-panel {
+  min-width: 220px;
+  background: #fff;
+  border-radius: 6px;
+  padding: 12px 16px;
+  box-shadow: 0 2px 8px rgba(0,0,0,0.08);
+}
+
+.lb-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 10px;
+}
+.lb-header h3 { margin: 0; }
+
+.close-btn {
+  background: none;
+  border: none;
+  cursor: pointer;
+  font-size: 1em;
+  color: #888;
+  padding: 2px 6px;
+  border-radius: 3px;
+}
+.close-btn:hover { background: #f0f0f0; color: #333; }
+
+.lb-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.lb-list li {
+  display: flex;
+  gap: 8px;
+  padding: 6px 0;
+  border-bottom: 1px solid #eef0f4;
+  font-size: 0.88em;
+  align-items: center;
+}
+.lb-list li:last-child { border-bottom: none; }
+
+.lb-rank  { color: #a0aec0; width: 26px; flex-shrink: 0; }
+.lb-name  { flex: 1; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lb-score { color: var(--accent); font-weight: 700; flex-shrink: 0; }
+.lb-time  { color: #a0aec0; font-size: 0.85em; flex-shrink: 0; }
+
+.lb-empty { color: #a0aec0; font-style: italic; margin: 0; }

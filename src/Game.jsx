@@ -1,196 +1,320 @@
 import React, { useEffect, useState, useRef } from 'react'
-import { getRandomWords, placeWords, listCategories } from './wordGenerator.js'
+import { getDailySetup } from './wordGenerator.js'
 
-function coordsEqual(a,b){ return a && b && a[0]===b[0] && a[1]===b[1] }
+const COUNTDOWN = 180 // seconds — change here to adjust difficulty
 
-export default function Game(){
+// Pure utility — defined outside component so it's stable across renders
+function getPath(a, b) {
+  const dx = b[0] - a[0]
+  const dy = b[1] - a[1]
+  const stepX = Math.sign(dx)
+  const stepY = Math.sign(dy)
+  if (dx !== 0 && dy !== 0 && Math.abs(dx) !== Math.abs(dy)) return null
+  const len = Math.max(Math.abs(dx), Math.abs(dy))
+  const path = []
+  for (let i = 0; i <= len; i++) path.push([a[0] + i * stepX, a[1] + i * stepY])
+  return path
+}
+
+function readLeaderboard() {
+  try { return JSON.parse(localStorage.getItem('ws_leaderboard') || '[]') } catch { return [] }
+}
+function writeLeaderboard(board) {
+  try { localStorage.setItem('ws_leaderboard', JSON.stringify(board.slice(0, 20))) } catch {}
+}
+
+export default function Game() {
   const SIZE = 12
-  const [words, setWords] = useState([])
-  const [grid, setGrid] = useState([])
-  const [found, setFound] = useState([])
-  const [running, setRunning] = useState(false)
-  const [elapsed, setElapsed] = useState(0)
-  const timerRef = useRef(null)
+
+  // ── game data ─────────────────────────────────────────────────────────────
+  const [gameData, setGameData]       = useState({ words: [], grid: [], placed: [] })
+  const [found, setFound]             = useState([])
+  // foundCells is a Set<"x,y"> — O(1) lookup replaces the old O(n⁴) render scan
+  const [foundCells, setFoundCells]   = useState(new Set())
+
+  // ── game lifecycle ────────────────────────────────────────────────────────
+  // 'idle' | 'running' | 'paused' | 'won' | 'timeout'
+  const [gameState, setGameState]     = useState('idle')
+  const [timeLeft, setTimeLeft]       = useState(COUNTDOWN)
+  const timeLeftRef                   = useRef(COUNTDOWN) // always current value, safe in closures
+  const [score, setScore]             = useState(0)
+
+  // ── selection ─────────────────────────────────────────────────────────────
+  const [selecting, setSelecting]     = useState(false)
   const [selectStart, setSelectStart] = useState(null)
-  const [selectEnd, setSelectEnd] = useState(null)
-  const [score, setScore] = useState(0)
-  const [category, setCategory] = useState('mixed')
-  const [customWords, setCustomWords] = useState(null)
-  const [selecting, setSelecting] = useState(false)
+  const [selectEnd, setSelectEnd]     = useState(null)
 
-  const categories = ['mixed', ...listCategories()]
+  // ── leaderboard / name entry ──────────────────────────────────────────────
+  const [playerName, setPlayerName]   = useState('')
+  const [nameSaved, setNameSaved]     = useState(false)
+  const [showBoard, setShowBoard]     = useState(false)
+  const [leaderboard, setLeaderboard] = useState(() => readLeaderboard())
 
-  useEffect(()=>{ resetGame() }, [])
+  const timerRef       = useRef(null)
+  // pendingStartRef lets startGame() trigger running AFTER resetGame's state
+  // commits — avoids the old setTimeout(0) hack
+  const pendingStartRef = useRef(false)
 
-  useEffect(()=>{
-    if(running){
-      timerRef.current = setInterval(()=> setElapsed(e => e + 1), 1000)
+  const today = new Date().toLocaleDateString('en-US', {
+    month: 'long', day: 'numeric', year: 'numeric'
+  })
+
+  // Initial load
+  useEffect(() => { setGameData(getDailySetup(10, SIZE)) }, [])
+
+  // Fire the timer start once gameData has settled after startGame()
+  useEffect(() => {
+    if (pendingStartRef.current && gameData.words.length > 0) {
+      pendingStartRef.current = false
+      setGameState('running')
+    }
+  }, [gameData])
+
+  // Timer — only ticks when running
+  useEffect(() => {
+    if (gameState === 'running') {
+      timerRef.current = setInterval(() => {
+        setTimeLeft(t => {
+          const next = t - 1
+          timeLeftRef.current = next
+          if (next <= 0) {
+            clearInterval(timerRef.current)
+            setScore(0)
+            setGameState('timeout')
+            return 0
+          }
+          return next
+        })
+      }, 1000)
     } else {
       clearInterval(timerRef.current)
     }
-    return ()=> clearInterval(timerRef.current)
-  },[running])
+    return () => clearInterval(timerRef.current)
+  }, [gameState])
 
-  function resetGame(){
-    const ws = customWords && customWords.length>0 ? customWords.slice(0,10) : getRandomWords(category, 10)
-    const placed = placeWords(ws, SIZE)
-    setWords(ws)
-    setGrid(placed.grid)
+  // ── actions ───────────────────────────────────────────────────────────────
+
+  function resetGame() {
+    clearInterval(timerRef.current)
+    const data = getDailySetup(10, SIZE)
+    setGameData(data)
     setFound([])
+    setFoundCells(new Set())
     setSelectStart(null)
     setSelectEnd(null)
-    setElapsed(0)
-    setRunning(false)
+    setTimeLeft(COUNTDOWN)
+    timeLeftRef.current = COUNTDOWN
+    setGameState('idle')
     setScore(0)
+    setNameSaved(false)
+    setPlayerName('')
   }
 
-  function startGame(){ resetGame(); setRunning(true) }
+  function startGame() {
+    pendingStartRef.current = true
+    resetGame()
+  }
 
-  function startSelection(x,y){
-    if(!running) return
-    setSelectStart([x,y])
-    setSelectEnd([x,y])
+  function startSelection(x, y) {
+    if (gameState !== 'running') return
+    setSelectStart([x, y])
+    setSelectEnd([x, y])
     setSelecting(true)
   }
 
-  function updateSelection(x,y){
-    if(!selecting) return
-    setSelectEnd([x,y])
+  function updateSelection(x, y) {
+    if (!selecting) return
+    setSelectEnd([x, y])
   }
 
-  function finishSelection(){
-    if(!running) { setSelectStart(null); setSelectEnd(null); setSelecting(false); return }
-    if(!selectStart || !selectEnd){ setSelectStart(null); setSelectEnd(null); setSelecting(false); return }
-    const start = selectStart
-    const end = selectEnd
-    const path = getPath(start,end)
-    if(!path) { setSelectStart(null); setSelectEnd(null); setSelecting(false); return }
-    const letters = path.map(([cx,cy]) => grid[cy][cx]).join('')
+  function finishSelection() {
+    if (gameState !== 'running' || !selectStart || !selectEnd) {
+      setSelectStart(null); setSelectEnd(null); setSelecting(false); return
+    }
+    const path = getPath(selectStart, selectEnd)
+    if (!path) { setSelectStart(null); setSelectEnd(null); setSelecting(false); return }
+
+    const { words, placed, grid } = gameData
+    const letters = path.map(([cx, cy]) => grid[cy][cx]).join('')
     const rev = letters.split('').reverse().join('')
-    const matchIndex = words.findIndex(w => (!found.includes(w)) && (w===letters || w===rev))
-    if(matchIndex !== -1){
+    const matchIndex = words.findIndex(w => !found.includes(w) && (w === letters || w === rev))
+
+    if (matchIndex !== -1) {
       const w = words[matchIndex]
-      setFound(f => [...f, w])
-      const points = Math.max(1000 - elapsed*10, 10)
-      setScore(s => s + points)
-      // finalize if last
-      if(found.length + 1 === words.length){
-        setRunning(false)
-        saveResult(score + points)
+      const entry = placed.find(p => p.word === w)
+      const newFound = [...found, w]
+      const newFoundCells = new Set(foundCells)
+
+      if (entry) {
+        const [sx, sy] = entry.start
+        const [dx, dy] = entry.dir
+        for (let k = 0; k < w.length; k++) {
+          newFoundCells.add(`${sx + dx * k},${sy + dy * k}`)
+        }
+      }
+
+      setFound(newFound)
+      setFoundCells(newFoundCells)
+
+      if (newFound.length === words.length) {
+        clearInterval(timerRef.current)
+        const finalScore = timeLeftRef.current * 10
+        setScore(finalScore)
+        setGameState('won')
       }
     }
-    setSelectStart(null)
-    setSelectEnd(null)
-    setSelecting(false)
+
+    setSelectStart(null); setSelectEnd(null); setSelecting(false)
   }
 
-  function getPath(a,b){
-    const dx = b[0]-a[0]
-    const dy = b[1]-a[1]
-    const stepX = Math.sign(dx)
-    const stepY = Math.sign(dy)
-    if(dx !==0 && dy !==0 && Math.abs(dx) !== Math.abs(dy)) return null
-    const len = Math.max(Math.abs(dx), Math.abs(dy))
-    const path = []
-    for(let i=0;i<=len;i++) path.push([a[0]+i*stepX, a[1]+i*stepY])
-    return path
+  function handleSaveName() {
+    const name = playerName.trim() || 'Anonymous'
+    const timeTaken = COUNTDOWN - timeLeftRef.current
+    const board = readLeaderboard()
+    board.push({ name, score, time: timeTaken, date: Date.now() })
+    board.sort((a, b) => b.score - a.score)
+    writeLeaderboard(board)
+    const updated = board.slice(0, 20)
+    setLeaderboard(updated)
+    setNameSaved(true)
   }
 
-  function saveResult(finalScore){
-    const name = prompt('Enter name for leaderboard (or leave blank)') || 'Anonymous'
-    const board = JSON.parse(localStorage.getItem('ws_leaderboard')||'[]')
-    board.push({ name, score: finalScore, time: elapsed, date: Date.now() })
-    board.sort((a,b)=> b.score - a.score)
-    localStorage.setItem('ws_leaderboard', JSON.stringify(board.slice(0,20)))
-    alert('Game finished! Score: '+finalScore)
-  }
+  // ── derived render values (cheap, no useMemo needed) ─────────────────────
 
-  function showLeaderboard(){
-    const board = JSON.parse(localStorage.getItem('ws_leaderboard')||'[]')
-    if(board.length===0) return alert('No scores yet')
-    const text = board.map((r,i)=>`${i+1}. ${r.name} — ${r.score} pts — ${r.time}s`).join('\n')
-    alert(text)
-  }
+  const selPath = selectStart && selectEnd ? getPath(selectStart, selectEnd) : null
+  const selSet  = selPath
+    ? new Set(selPath.map(([x, y]) => `${x},${y}`))
+    : new Set()
+
+  const timerClass = timeLeft <= 30 ? 'countdown urgent' : 'countdown'
+  const canPause   = gameState === 'running' || gameState === 'paused'
+
+  // ── render ────────────────────────────────────────────────────────────────
 
   return (
     <div className="game">
       <div className="controls">
-        <label>Category: <select value={category} onChange={e=>setCategory(e.target.value)}>
-          {categories.map(c => <option key={c} value={c}>{c}</option>)}
-        </select></label>
-        <label>Custom list: <input type="file" accept=".txt" onChange={e=>{
-          const f = e.target.files[0]
-          if(!f) return
-          const reader = new FileReader()
-          reader.onload = ev => {
-            const lines = ev.target.result.split(/\r?\n/).map(s=>s.trim()).filter(Boolean).map(s=>s.toUpperCase())
-            setCustomWords(lines)
-          }
-          reader.readAsText(f)
-        }} /></label>
-        <button onClick={startGame}>Start</button>
-        <button onClick={()=>{ setRunning(r=>!r) }}>{running? 'Pause':'Resume'}</button>
-        <button onClick={resetGame}>Reset</button>
-        <button onClick={showLeaderboard}>Leaderboard</button>
-        <div className="status">Time: {elapsed}s — Score: {score} — Found: {found.length}/{words.length}</div>
+        <div className="puzzle-date">Puzzle — {today}</div>
+
+        <div className="btn-row">
+          <button onClick={startGame}>Start</button>
+          <button
+            onClick={() => setGameState(s => s === 'running' ? 'paused' : 'running')}
+            disabled={!canPause}
+          >
+            {gameState === 'running' ? 'Pause' : 'Resume'}
+          </button>
+          <button onClick={() => setShowBoard(s => !s)}>
+            {showBoard ? 'Hide Board' : 'Leaderboard'}
+          </button>
+        </div>
+
+        <div className="status">
+          <span className={timerClass}>{timeLeft}s</span>
+          <span className="sep">—</span>
+          <span>Score: {score}</span>
+          <span className="sep">—</span>
+          <span>Found: {found.length}/{gameData.words.length}</span>
+        </div>
+
+        {gameState === 'timeout' && (
+          <div className="result-msg timeout">Time's up! Score: 0</div>
+        )}
+
+        {gameState === 'won' && (
+          <div className="result-msg win">
+            <span>You won! Score: {score}</span>
+            {!nameSaved ? (
+              <span className="name-entry">
+                <input
+                  type="text"
+                  placeholder="Your name"
+                  value={playerName}
+                  onChange={e => setPlayerName(e.target.value)}
+                  onKeyDown={e => e.key === 'Enter' && handleSaveName()}
+                  maxLength={24}
+                  autoFocus
+                />
+                <button onClick={handleSaveName}>Save Score</button>
+              </span>
+            ) : (
+              <span className="saved-label">Saved ✓</span>
+            )}
+          </div>
+        )}
       </div>
+
       <div className="content">
-        <div className="grid" style={{gridTemplateColumns: `repeat(${SIZE}, 32px)`}}>
-          {grid.map((row,y)=> row.map((ch,x)=>{
-            const cellSel = (selectStart && selectEnd) ? getPath(selectStart, selectEnd) : null
-            const inCurrent = cellSel && cellSel.some(([cx,cy])=> cx===x && cy===y)
-            const matched = found.some(w => false) // placeholder for cell-level found detection
+        {/* ── Grid ──────────────────────────────────────────────────────── */}
+        <div
+          className="grid"
+          style={{ gridTemplateColumns: `repeat(${SIZE}, var(--cell-size))` }}
+          onMouseLeave={() => { if (selecting) finishSelection() }}
+        >
+          {gameData.grid.map((row, y) => row.map((ch, x) => {
+            const key = `${x},${y}`
             const cls = ['cell']
-            if(inCurrent) cls.push('sel')
-            // highlight cells that are part of a found word: compute whether this cell belongs to any found word's path
-            let foundCell = false
-            for(const w of found){
-              // try to find w in grid by scanning paths — simple brute force
-              // scan eight directions
-              const dirs = [[0,1],[1,0],[0,-1],[-1,0],[1,1],[1,-1],[-1,1],[-1,-1]]
-              outer: for(let yy=0; yy<SIZE; yy++){
-                for(let xx=0; xx<SIZE; xx++){
-                  for(const d of dirs){
-                    const path = []
-                    for(let k=0;k<w.length;k++){
-                      const nx = xx + d[0]*k
-                      const ny = yy + d[1]*k
-                      if(nx<0||nx>=SIZE||ny<0||ny>=SIZE) break
-                      path.push([nx,ny])
-                    }
-                    if(path.length===w.length){
-                      const s = path.map(([cx,cy])=>grid[cy][cx]).join('')
-                      const rs = s.split('').reverse().join('')
-                      if(s===w || rs===w){
-                        if(path.some(([cx,cy])=>cx===x && cy===y)){ foundCell = true; break outer }
-                      }
-                    }
-                  }
-                }
-              }
-            }
-            if(foundCell) cls.push('foundcell')
+            if (selSet.has(key))    cls.push('sel')
+            if (foundCells.has(key)) cls.push('foundcell')
             return (
-              <div key={`${x}-${y}`} className={cls.join(' ')}
-                onMouseDown={()=> startSelection(x,y)}
-                onMouseEnter={()=> updateSelection(x,y)}
-                onMouseUp={()=> finishSelection()}
-                onTouchStart={(e)=>{ e.preventDefault(); startSelection(x,y) }}
-                onTouchMove={(e)=>{ e.preventDefault(); const el = document.elementFromPoint(e.touches[0].clientX, e.touches[0].clientY); if(el && el.dataset && el.dataset.xy){ const [xx,yy] = el.dataset.xy.split(',').map(Number); updateSelection(xx,yy) } }}
-                data-xy={`${x},${y}`}>
+              <div
+                key={key}
+                className={cls.join(' ')}
+                onMouseDown={() => startSelection(x, y)}
+                onMouseEnter={() => updateSelection(x, y)}
+                onMouseUp={() => finishSelection()}
+                onTouchStart={(e) => { e.preventDefault(); startSelection(x, y) }}
+                onTouchMove={(e) => {
+                  e.preventDefault()
+                  const touch = e.touches[0]
+                  if (!touch) return
+                  const el = document.elementFromPoint(touch.clientX, touch.clientY)
+                  if (!el || !el.dataset.xy) return
+                  const [xx, yy] = el.dataset.xy.split(',').map(Number)
+                  updateSelection(xx, yy)
+                }}
+                onTouchEnd={() => finishSelection()}
+                data-xy={key}
+              >
                 {ch}
               </div>
             )
           }))}
         </div>
+
+        {/* ── Word list ─────────────────────────────────────────────────── */}
         <div className="panel">
           <h3>Words</h3>
           <ul>
-            {words.map(w => (
-              <li key={w} className={found.includes(w)? 'found':''}>{w}</li>
+            {gameData.words.map(w => (
+              <li key={w} className={found.includes(w) ? 'found' : ''}>{w}</li>
             ))}
           </ul>
         </div>
+
+        {/* ── Leaderboard ───────────────────────────────────────────────── */}
+        {showBoard && (
+          <div className="leaderboard-panel">
+            <div className="lb-header">
+              <h3>Leaderboard</h3>
+              <button className="close-btn" onClick={() => setShowBoard(false)}>✕</button>
+            </div>
+            {leaderboard.length === 0 ? (
+              <p className="lb-empty">No scores yet.</p>
+            ) : (
+              <ol className="lb-list">
+                {leaderboard.map((r, i) => (
+                  <li key={i}>
+                    <span className="lb-rank">#{i + 1}</span>
+                    <span className="lb-name">{r.name}</span>
+                    <span className="lb-score">{r.score} pts</span>
+                    <span className="lb-time">{r.time}s</span>
+                  </li>
+                ))}
+              </ol>
+            )}
+          </div>
+        )}
       </div>
     </div>
   )
