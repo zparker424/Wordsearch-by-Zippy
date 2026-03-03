@@ -1,0 +1,16 @@
+:root{ --bg:#f5f7fb; --accent:#2b6cb0; --found:#9ae6b4 }
+body{ font-family: system-ui, -apple-system, Segoe UI, Roboto, "Helvetica Neue", Arial; background:var(--bg); margin:0; padding:24px }
+.app header{ text-align:center; margin-bottom:16px }
+.game .controls{ display:flex; gap:8px; align-items:center; margin-bottom:12px }
+.game .status{ margin-left:8px }
+.content{ display:flex; gap:16px }
+.grid{ display:grid; background:#fff; padding:8px; border-radius:6px; box-shadow:0 2px 6px rgba(0,0,0,0.08) }
+.cell{ width:32px; height:32px; display:flex; align-items:center; justify-content:center; border:1px solid #e6eef8; cursor:pointer; user-select:none }
+.cell.sel{ background:var(--accent); color:#fff }
+.cell.foundcell{ background:var(--found); color:#104014 }
+.cell:active{ transform:translateY(1px) }
+.cell[data-xy]{ touch-action:none }
+.panel{ min-width:180px }
+.panel ul{ list-style:none; padding:0 }
+.panel li{ padding:4px 0 }
+.panel li.found{ text-decoration:line-through; color:var(--found) }
